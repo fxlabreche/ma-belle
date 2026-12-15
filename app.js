@@ -374,7 +374,22 @@ function closeSettings() {
 $("openSettings").onclick = openSettings;
 $("closeSettings").onclick = closeSettings;
 $("resetPrompt").onclick = () => { $("sPrompt").value = DEFAULT_PROMPT($("sBot").value.trim() || DEFAULTS.bot, $("sUser").value.trim()); };
-$("sKey").onchange = () => { S.key = $("sKey").value.trim(); saveS(); refreshModels(); };
+// Enregistrement immédiat à chaque frappe, sans attendre la fermeture des réglages.
+function liveSave() {
+  const oldDefault = DEFAULT_PROMPT(S.bot, S.user).trim();
+  const promptWasDefault = !S.prompt || $("sPrompt").value.trim() === oldDefault;
+  S.bot = $("sBot").value.trim() || DEFAULTS.bot; S.user = $("sUser").value.trim();
+  S.prompt = promptWasDefault ? "" : $("sPrompt").value.trim();
+  S.key = $("sKey").value.trim();
+  S.hands = $("sHands").checked; S.mute = $("sMute").checked;
+  saveS(); $("savedHint").textContent = storageOK() ? "Enregistré ✓" : "⚠️ Enregistrement impossible sur ce navigateur";
+}
+function storageOK() {
+  try { return JSON.parse(localStorage.getItem("conf_settings") || "{}").key === S.key; } catch { return false; }
+}
+for (const id of ["sBot", "sUser", "sKey", "sHands", "sMute"]) $(id).addEventListener("input", liveSave);
+$("sPrompt").addEventListener("input", () => { S.prompt = $("sPrompt").value.trim(); saveS(); });
+$("sKey").onchange = () => { liveSave(); refreshModels(); };
 $("loadModels").onclick = () => { S.key = $("sKey").value.trim(); saveS(); refreshModels(); };
 $("sModel").onchange = () => { S.model = $("sModel").value; saveS(); };
 $("sRate").oninput = () => { S.rate = +$("sRate").value; saveS(); syncVoiceRow(); };
@@ -402,5 +417,8 @@ $("clearHist").onclick = () => {
 renderAvatar();
 for (const m of history.slice(-60)) addMsg(m.role, m.content);
 if (!SR) $("mic").title = "Reconnaissance vocale indisponible dans ce navigateur";
+try { localStorage.setItem("conf_test", "1"); localStorage.removeItem("conf_test"); }
+catch { addMsg("err", "⚠️ Ce navigateur bloque l'enregistrement local : les réglages seront perdus à la fermeture. Évite la navigation privée."); }
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if (!S.key) addMsg("err", "Bienvenue. Ouvre les réglages (⚙️) pour saisir ta clé Groq, choisir l'avatar et la voix.");
 window.__conf = { synth, speak, initTTS, ask, S }; // pour les essais

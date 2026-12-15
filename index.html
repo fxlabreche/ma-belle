@@ -121,7 +121,8 @@
 
   <h2>Intelligence (Groq)</h2>
   <label for="sKey">Clé API Groq</label>
-  <input type="password" id="sKey" placeholder="gsk_…" autocomplete="off">
+  <input type="text" id="sKey" placeholder="gsk_…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" style="-webkit-text-security:disc">
+  <p class="hint" id="savedHint"></p>
   <p class="hint">Clé gratuite à créer sur console.groq.com (menu « API Keys »). Elle reste enregistrée uniquement sur cet appareil.</p>
   <label for="sModel">Modèle</label>
   <div class="row" style="flex-wrap:nowrap">
