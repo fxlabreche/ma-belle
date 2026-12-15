@@ -225,7 +225,7 @@ async function ask(userText) {
   if (!S.mute) initTTS();
   setStatus(`${S.bot} réfléchit…`);
   const bubble = addMsg("assistant", "…");
-  let full = "", buf = "";
+  let full = "", buf = "", raw = "";
   const flush = (final) => {
     // Découpe en phrases pour commencer à parler sans attendre la fin de la réponse.
     for (;;) {
@@ -238,14 +238,19 @@ async function ask(userText) {
   try {
     if (!S.model) { S.model = pickDefaultModel(await listModels()); saveS(); }
     aborter = new AbortController();
-    const res = await fetch(GROQ + "/chat/completions", {
+    // Modèles « à raisonnement » : on limite la réflexion pour répondre vite et on ne garde que la réponse.
+    const extra = /gpt-oss/i.test(S.model) ? { reasoning_effort: "low", include_reasoning: false }
+      : /qwen|deepseek/i.test(S.model) ? { reasoning_effort: "none", reasoning_format: "hidden" } : {};
+    const call = (more) => fetch(GROQ + "/chat/completions", {
       method: "POST", signal: aborter.signal,
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + S.key },
       body: JSON.stringify({
-        model: S.model, stream: true, temperature: 0.8, max_tokens: 400,
+        model: S.model, stream: true, temperature: 0.8, max_tokens: 1200, ...more,
         messages: [{ role: "system", content: sysPrompt() }, ...history.slice(-30)],
       }),
     });
+    let res = await call(extra);
+    if (res.status === 400 && Object.keys(extra).length) res = await call({}); // réglage non reconnu : on réessaie sans
     if (!res.ok) {
       let detail = ""; try { detail = (await res.json()).error.message; } catch {}
       throw new Error(res.status === 401 ? "Clé API Groq refusée : vérifie-la dans les réglages."
@@ -263,7 +268,11 @@ async function ask(userText) {
         const data = l.slice(5).trim(); if (data === "[DONE]") continue;
         try {
           const delta = JSON.parse(data).choices?.[0]?.delta?.content || "";
-          if (delta) { full += delta; buf += delta; bubble.textContent = full; $("log").scrollTop = $("log").scrollHeight; flush(false); }
+          if (delta) {
+            raw += delta;
+            const clean = raw.replace(/<think>[\s\S]*?(<\/think>|$)/g, "").replace(/^\s+/, "");
+            if (clean.length > full.length) { buf += clean.slice(full.length); full = clean; bubble.textContent = full; $("log").scrollTop = $("log").scrollHeight; flush(false); }
+          }
         } catch {}
       }
     }
