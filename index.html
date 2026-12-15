@@ -112,8 +112,10 @@
   <label>Voix</label>
   <div class="row" id="voiceRow">
     <button class="chip" data-v="0">Jessica</button>
+    <button class="chip" data-v="2">Siwis</button>
     <button class="chip" data-v="1">Pierre</button>
   </div>
+  <p class="hint">Jessica et Pierre partagent un même fichier ; Siwis demande un téléchargement à part (63 Mo, une seule fois).</p>
   <label for="sRate">Débit : <span id="rateLbl"></span></label>
   <input type="range" id="sRate" min="0.85" max="1.35" step="0.01">
   <p class="hint">Plus la valeur est haute, plus elle parle lentement.</p>
@@ -146,7 +148,7 @@
   <p class="hint">L'historique est enregistré sur cet appareil. Seuls les derniers échanges sont envoyés à l'IA pour qu'elle garde le fil.</p>
   <button class="btn danger" id="clearHist" style="margin-top:10px">Effacer toute la conversation</button>
 
-  <p class="hint" style="margin-top:34px">Voix de synthèse : Piper, modèle fr_FR-upmc (données UPMC, CC BY-SA 4.0). Moteur : ONNX Runtime Web.</p>
+  <p class="hint" style="margin-top:34px">Voix de synthèse : Piper, modèles fr_FR-upmc (données UPMC, CC BY-SA 4.0) et fr_FR-siwis (données SIWIS, CC BY 4.0). Moteur : ONNX Runtime Web.</p>
  </div>
 </div>
 

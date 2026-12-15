@@ -87,12 +87,18 @@ function addMsg(role, text) {
 const setStatus = (t) => { $("status").textContent = t || ""; };
 
 // ───────────────────────── Voix (Piper dans le navigateur) ─────────────────────────
-const VOICE_URL = "voice/fr_FR-upmc-medium.onnx";
+// Deux modèles : « upmc » (Jessica = 0, Pierre = 1) et « siwis » (Siwis = 2). Tailles exactes pour la progression.
+const MODELS = {
+  upmc:  { url: "voice/fr_FR-upmc-medium.onnx",  size: 76682529 },
+  siwis: { url: "voice/fr_FR-siwis-medium.onnx", size: 63149190 },
+};
+const modelKey = () => (S.speaker === 2 ? "siwis" : "upmc");
+let loadedKey = null;
 let ttsReady = null, session = null, voiceCfg = null, phonemizeMod = null;
 
 const setVoice = (t, retry) => { const v = $("voiceStatus"); v.textContent = t || ""; v.style.cursor = retry ? "pointer" : ""; v.onclick = retry ? () => { setVoice("Voix : nouvel essai…"); initTTS(); } : null; };
 
-async function fetchCached(url, onProgress) {
+async function fetchCached(url, voiceSize, onProgress) {
   let cache = null;
   try { cache = await caches.open("confidente-voix-v1"); const hit = await cache.match(url); if (hit) return new Uint8Array(await hit.arrayBuffer()); } catch {}
   const res = await fetch(url);
@@ -109,34 +115,40 @@ async function fetchCached(url, onProgress) {
   try { cache && await cache.put(url, new Response(data, { headers: { "Content-Type": "application/octet-stream" } })); } catch (e) { console.warn("cache voix", e); }
   return data;
 }
-const voiceSize = 76682529; // taille exacte du modèle, pour afficher la progression et détecter un fichier tronqué
 
 function initTTS() {
-  if (ttsReady) return ttsReady;
-  ttsReady = (async () => {
+  const key = modelKey();
+  if (ttsReady && loadedKey === key) return ttsReady;
+  loadedKey = key;
+  const M = MODELS[key], old = session;
+  session = null;
+  const mine = ttsReady = (async () => {
     let step = "moteur";
     try {
       ort.env.wasm.wasmPaths = new URL("vendor/", location.href).href;
       ort.env.wasm.numThreads = 1;
       step = "réglages de la voix";
-      voiceCfg = await (await fetch(VOICE_URL + ".json")).json();
+      const cfg = await (await fetch(M.url + ".json")).json();
       step = "phonétiseur";
       phonemizeMod = await import("./vendor/piper_phonemize.mjs");
       step = "téléchargement";
-      const buf = await fetchCached(VOICE_URL, (p) => setVoice(`Voix : téléchargement ${Math.round(p * 100)} % (une seule fois, garde la page ouverte)`));
+      const buf = await fetchCached(M.url, M.size, (p) => setVoice(`Voix : téléchargement ${Math.round(p * 100)} % (une seule fois, garde la page ouverte)`));
       step = "préparation";
       setVoice("Voix : préparation…");
-      session = await ort.InferenceSession.create(buf, { executionProviders: ["wasm"] });
+      if (old) { try { await old.release(); } catch {} }
+      const sess = await ort.InferenceSession.create(buf, { executionProviders: ["wasm"] });
+      if (loadedKey !== key) { try { await sess.release(); } catch {} return ttsReady; } // voix changée entre-temps
+      session = sess; voiceCfg = cfg;
       step = "premier essai";
       await synthRaw("Bonjour.");
       setVoice("");
     } catch (e) {
-      setVoice(`⚠️ Voix indisponible (${step} : ${e && e.message || e}). Toucher ici pour réessayer.`, true);
+      if (loadedKey === key) setVoice(`⚠️ Voix indisponible (${step} : ${e && e.message || e}). Toucher ici pour réessayer.`, true);
       throw e;
     }
   })();
-  ttsReady.catch((e) => { ttsReady = null; console.error(e); });
-  return ttsReady;
+  mine.catch((e) => { if (ttsReady === mine) { ttsReady = null; loadedKey = null; } console.error(e); });
+  return mine;
 }
 
 function phonemize(text) {
@@ -157,8 +169,8 @@ async function synthRaw(text) {
     input: new ort.Tensor("int64", BigInt64Array.from(ids.map(BigInt)), [1, ids.length]),
     input_lengths: new ort.Tensor("int64", BigInt64Array.from([BigInt(ids.length)])),
     scales: new ort.Tensor("float32", Float32Array.from([S.expr, S.rate, S.rhythm])),
-    sid: new ort.Tensor("int64", BigInt64Array.from([BigInt(S.speaker)])),
   };
+  if (session.inputNames.includes("sid")) feeds.sid = new ort.Tensor("int64", BigInt64Array.from([BigInt(S.speaker === 1 ? 1 : 0)]));
   const out = await session.run(feeds);
   return { pcm: out.output.data, rate: voiceCfg.audio.sample_rate };
 }
@@ -421,7 +433,7 @@ $("sModel").onchange = () => { S.model = $("sModel").value; saveS(); };
 $("sRate").oninput = () => { S.rate = +$("sRate").value; saveS(); syncVoiceRow(); };
 for (const [id, key] of [["sExpr", "expr"], ["sRhythm", "rhythm"], ["sPause", "pause"]]) $(id).oninput = () => { S[key] = +$(id).value; saveS(); syncVoiceRow(); };
 $("resetVoice").onclick = () => { S.rate = 1.06; S.expr = 0.667; S.rhythm = 0.8; S.pause = 0.45; saveS(); openSettingsValues(); };
-for (const b of $("voiceRow").children) b.onclick = () => { S.speaker = +b.dataset.v; saveS(); syncVoiceRow(); };
+for (const b of $("voiceRow").children) b.onclick = () => { stopSpeaking(); S.speaker = +b.dataset.v; saveS(); syncVoiceRow(); if (!S.mute) initTTS().catch(() => {}); };
 $("testVoice").onclick = () => { audio(); stopSpeaking(); const m = S.mute; S.mute = false; speak("Bonsoir. Je suis contente de te retrouver."); speak("Comment s'est passée ta journée ? Prends ton temps, je t'écoute."); S.mute = m; };
 $("pickImg").onclick = () => $("imgFile").click();
 $("dropImg").onclick = () => { S.image = ""; saveS(); renderAvatar(); };
