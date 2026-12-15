@@ -21,7 +21,7 @@ Tu n'es ni médecin ni psychologue. Si la personne semble en réelle détresse, 
 
 const DEFAULTS = {
   bot: "Jessica", user: "", prompt: "", key: "", model: "",
-  speaker: 0, rate: 1.06, hands: false, mute: false,
+  speaker: 0, rate: 1.06, expr: 0.667, rhythm: 0.8, pause: 0.45, hands: false, mute: false,
   avatar: { skin: "#f2c9a5", hair: "#5a3825", style: "milong", eyes: "#5b7a4a", top: "#b48cf2", bg: "#3a3358" },
   image: "",
 };
@@ -156,7 +156,7 @@ async function synthRaw(text) {
   const feeds = {
     input: new ort.Tensor("int64", BigInt64Array.from(ids.map(BigInt)), [1, ids.length]),
     input_lengths: new ort.Tensor("int64", BigInt64Array.from([BigInt(ids.length)])),
-    scales: new ort.Tensor("float32", Float32Array.from([voiceCfg.inference.noise_scale, S.rate, voiceCfg.inference.noise_w])),
+    scales: new ort.Tensor("float32", Float32Array.from([S.expr, S.rate, S.rhythm])),
     sid: new ort.Tensor("int64", BigInt64Array.from([BigInt(S.speaker)])),
   };
   const out = await session.run(feeds);
@@ -164,6 +164,7 @@ async function synthRaw(text) {
 }
 
 const cleanForSpeech = (t) => t
+  .replace(/[\u2018\u2019]/g, "'").replace(/[\u2010\u2011]/g, "-").replace(/[\u00A0\u202F\u2009]/g, " ")
   .replace(/[*_#`~>|]/g, " ")
   .replace(/\p{Extended_Pictographic}|️|‍/gu, " ")
   .replace(/\s+/g, " ").trim();
@@ -190,7 +191,7 @@ function play({ pcm, rate }, gen) {
   return new Promise((resolve) => {
     if (gen !== speakGen) return resolve();
     const ctx = audio();
-    const b = ctx.createBuffer(1, pcm.length + Math.round(rate * 0.25), rate); // petite pause après la phrase
+    const b = ctx.createBuffer(1, pcm.length + Math.round(rate * S.pause), rate); // pause après la phrase
     b.getChannelData(0).set(pcm);
     const src = ctx.createBufferSource(); src.buffer = b; src.connect(analyser);
     playing = src; src.onended = () => { if (playing === src) playing = null; resolve(); };
@@ -252,7 +253,7 @@ async function ask(userText) {
   const flush = (final) => {
     // Découpe en phrases pour commencer à parler sans attendre la fin de la réponse.
     for (;;) {
-      const m = buf.match(/^([\s\S]{12,}?[.!?…:;]+["»)]*)(\s+)/);
+      const m = buf.match(/^([\s\S]{25,}?[.!?…]+["»)]*)(\s+)/);
       if (!m) break;
       speak(m[1]); buf = buf.slice(m[0].length);
     }
@@ -374,12 +375,14 @@ function buildAvatarOpts() {
 }
 function syncVoiceRow() {
   for (const b of $("voiceRow").children) b.classList.toggle("sel", +b.dataset.v === S.speaker);
-  $("rateLbl").textContent = S.rate.toFixed(2);
+  $("rateLbl").textContent = S.rate.toFixed(2); $("exprLbl").textContent = S.expr.toFixed(2);
+  $("rhythmLbl").textContent = S.rhythm.toFixed(2); $("pauseLbl").textContent = S.pause.toFixed(2) + " s";
 }
+function openSettingsValues() { $("sRate").value = S.rate; $("sExpr").value = S.expr; $("sRhythm").value = S.rhythm; $("sPause").value = S.pause; syncVoiceRow(); }
 function openSettings() {
   stopSpeaking(); stopListening();
   $("sBot").value = S.bot; $("sUser").value = S.user; $("sPrompt").value = sysPrompt();
-  $("sKey").value = S.key; $("sRate").value = S.rate; $("sHands").checked = S.hands; $("sMute").checked = S.mute;
+  $("sKey").value = S.key; openSettingsValues(); $("sHands").checked = S.hands; $("sMute").checked = S.mute;
   $("sModel").innerHTML = S.model ? `<option selected>${S.model}</option>` : "";
   syncVoiceRow(); buildAvatarOpts(); renderAvatar();
   $("settings").classList.add("open");
@@ -416,8 +419,10 @@ $("sKey").onchange = () => { liveSave(); refreshModels(); };
 $("loadModels").onclick = () => { S.key = $("sKey").value.trim(); saveS(); refreshModels(); };
 $("sModel").onchange = () => { S.model = $("sModel").value; saveS(); };
 $("sRate").oninput = () => { S.rate = +$("sRate").value; saveS(); syncVoiceRow(); };
+for (const [id, key] of [["sExpr", "expr"], ["sRhythm", "rhythm"], ["sPause", "pause"]]) $(id).oninput = () => { S[key] = +$(id).value; saveS(); syncVoiceRow(); };
+$("resetVoice").onclick = () => { S.rate = 1.06; S.expr = 0.667; S.rhythm = 0.8; S.pause = 0.45; saveS(); openSettingsValues(); };
 for (const b of $("voiceRow").children) b.onclick = () => { S.speaker = +b.dataset.v; saveS(); syncVoiceRow(); };
-$("testVoice").onclick = () => { audio(); stopSpeaking(); const m = S.mute; S.mute = false; speak("Bonsoir. Je suis contente de te retrouver. Comment s'est passée ta journée ?"); S.mute = m; };
+$("testVoice").onclick = () => { audio(); stopSpeaking(); const m = S.mute; S.mute = false; speak("Bonsoir. Je suis contente de te retrouver."); speak("Comment s'est passée ta journée ? Prends ton temps, je t'écoute."); S.mute = m; };
 $("pickImg").onclick = () => $("imgFile").click();
 $("dropImg").onclick = () => { S.image = ""; saveS(); renderAvatar(); };
 $("imgFile").onchange = (e) => {
