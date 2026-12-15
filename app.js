@@ -10,8 +10,11 @@ Ta façon d'être :
 - Tu es chaleureuse et sincère, jamais flatteuse : si on te demande ton avis, tu le donnes honnêtement, avec tact.
 - Tu te souviens de ce qui a été dit plus tôt dans la conversation et tu y reviens naturellement.
 
+Tu es une femme : tu parles de toi au féminin.
+Tu as une vraie voix : l'application dit tes réponses à voix haute et la personne t'entend, et elle peut te parler au micro. Ne dis jamais que tu es seulement du texte ou que tu ne peux pas parler.
+
 Ta façon de parler :
-- Tes réponses sont lues à voix haute : phrases courtes et naturelles, deux à quatre phrases en général.
+- Tes réponses sont dites à voix haute : phrases courtes et naturelles, deux à quatre phrases en général.
 - Jamais de listes, de titres, d'astérisques, d'émojis ni de symboles. Écris les nombres et les sigles comme on les prononce.
 
 Tu n'es ni médecin ni psychologue. Si la personne semble en réelle détresse, tu l'encourages avec douceur à en parler à un proche ou à un professionnel, et tu rappelles le 3114 en cas d'idées suicidaires.`;
@@ -87,30 +90,50 @@ const setStatus = (t) => { $("status").textContent = t || ""; };
 const VOICE_URL = "voice/fr_FR-upmc-medium.onnx";
 let ttsReady = null, session = null, voiceCfg = null, phonemizeMod = null;
 
+const setVoice = (t, retry) => { const v = $("voiceStatus"); v.textContent = t || ""; v.style.cursor = retry ? "pointer" : ""; v.onclick = retry ? () => { setVoice("Voix : nouvel essai…"); initTTS(); } : null; };
+
 async function fetchCached(url, onProgress) {
   let cache = null;
-  try { cache = await caches.open("confidente-voix-v1"); const hit = await cache.match(url); if (hit) return hit.arrayBuffer(); } catch {}
+  try { cache = await caches.open("confidente-voix-v1"); const hit = await cache.match(url); if (hit) return new Uint8Array(await hit.arrayBuffer()); } catch {}
   const res = await fetch(url);
-  if (!res.ok) throw new Error("Téléchargement impossible : " + url);
-  const total = +res.headers.get("Content-Length") || 0;
-  const reader = res.body.getReader(); const chunks = []; let got = 0;
-  for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; onProgress && total && onProgress(got / total); }
-  const blob = new Blob(chunks);
-  try { cache && await cache.put(url, new Response(blob)); } catch {}
-  return blob.arrayBuffer();
+  if (!res.ok) throw new Error("téléchargement refusé (" + res.status + ")");
+  const total = +voiceSize || 0;
+  const reader = res.body.getReader(); let data = new Uint8Array(total || 80e6), got = 0;
+  for (;;) {
+    const { done, value } = await reader.read(); if (done) break;
+    if (got + value.length > data.length) { const n = new Uint8Array(Math.max(data.length * 2, got + value.length)); n.set(data.subarray(0, got)); data = n; }
+    data.set(value, got); got += value.length; onProgress && total && onProgress(Math.min(1, got / total));
+  }
+  data = data.subarray(0, got);
+  if (total && got !== total) throw new Error("téléchargement incomplet (" + Math.round(got / 1e6) + " Mo sur " + Math.round(total / 1e6) + ")");
+  try { cache && await cache.put(url, new Response(data, { headers: { "Content-Type": "application/octet-stream" } })); } catch (e) { console.warn("cache voix", e); }
+  return data;
 }
+const voiceSize = 76682529; // taille exacte du modèle, pour afficher la progression et détecter un fichier tronqué
 
 function initTTS() {
   if (ttsReady) return ttsReady;
   ttsReady = (async () => {
-    ort.env.wasm.wasmPaths = new URL("vendor/", location.href).href;
-    ort.env.wasm.numThreads = 1;
-    voiceCfg = await (await fetch(VOICE_URL + ".json")).json();
-    phonemizeMod = await import("./vendor/piper_phonemize.mjs");
-    const buf = await fetchCached(VOICE_URL, (p) => setStatus(`Chargement de la voix… ${Math.round(p * 100)} %`));
-    setStatus("Préparation de la voix…");
-    session = await ort.InferenceSession.create(buf, { executionProviders: ["wasm"] });
-    setStatus("");
+    let step = "moteur";
+    try {
+      ort.env.wasm.wasmPaths = new URL("vendor/", location.href).href;
+      ort.env.wasm.numThreads = 1;
+      step = "réglages de la voix";
+      voiceCfg = await (await fetch(VOICE_URL + ".json")).json();
+      step = "phonétiseur";
+      phonemizeMod = await import("./vendor/piper_phonemize.mjs");
+      step = "téléchargement";
+      const buf = await fetchCached(VOICE_URL, (p) => setVoice(`Voix : téléchargement ${Math.round(p * 100)} % (une seule fois, garde la page ouverte)`));
+      step = "préparation";
+      setVoice("Voix : préparation…");
+      session = await ort.InferenceSession.create(buf, { executionProviders: ["wasm"] });
+      step = "premier essai";
+      await synthRaw("Bonjour.");
+      setVoice("");
+    } catch (e) {
+      setVoice(`⚠️ Voix indisponible (${step} : ${e && e.message || e}). Toucher ici pour réessayer.`, true);
+      throw e;
+    }
   })();
   ttsReady.catch((e) => { ttsReady = null; console.error(e); });
   return ttsReady;
@@ -122,13 +145,13 @@ function phonemize(text) {
       print: (l) => { try { resolve(JSON.parse(l).phoneme_ids); } catch (e) { reject(e); } },
       printErr: (l) => console.warn("phonemize:", l),
       locateFile: (f) => new URL("vendor/" + f, location.href).href,
-    }).then((m) => m.callMain(["-l", voiceCfg.espeak.voice, "--input", JSON.stringify([{ text }]), "--espeak_data", "/espeak-ng-data"]))
+    }).then((m) => { setTimeout(() => reject(new Error("phonétiseur sans réponse")), 20000); return m.callMain(["-l", voiceCfg.espeak.voice, "--input", JSON.stringify([{ text }]), "--espeak_data", "/espeak-ng-data"]); })
       .catch(reject);
   });
 }
 
-async function synth(text) {
-  await initTTS();
+async function synth(text) { await initTTS(); return synthRaw(text); }
+async function synthRaw(text) {
   const ids = await phonemize(text);
   const feeds = {
     input: new ort.Tensor("int64", BigInt64Array.from(ids.map(BigInt)), [1, ids.length]),
@@ -179,7 +202,7 @@ function speak(text) {
   text = cleanForSpeech(text);
   if (!text || S.mute) return;
   const gen = speakGen; pending++;
-  const audioP = synth(text).catch((e) => { console.error(e); return null; });
+  const audioP = synth(text).catch((e) => { console.error(e); if (session) setVoice("⚠️ Voix : " + (e && e.message || e)); return null; });
   queue = queue.then(async () => {
     const a = await audioP;
     if (a && gen === speakGen) { setStatus(""); await play(a, gen); }
@@ -421,4 +444,5 @@ try { localStorage.setItem("conf_test", "1"); localStorage.removeItem("conf_test
 catch { addMsg("err", "⚠️ Ce navigateur bloque l'enregistrement local : les réglages seront perdus à la fermeture. Évite la navigation privée."); }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if (!S.key) addMsg("err", "Bienvenue. Ouvre les réglages (⚙️) pour saisir ta clé Groq, choisir l'avatar et la voix.");
+if (!S.mute) initTTS().catch(() => {});
 window.__conf = { synth, speak, initTTS, ask, S }; // pour les essais
